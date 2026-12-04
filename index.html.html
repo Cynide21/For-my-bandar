@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>For You My Bandar</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #07050c;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-text-size-adjust: 100%;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      touch-action: none;
+      cursor: grab;
+    }
+    canvas:active {
+      cursor: grabbing;
+    }
+    .hint {
+      position: fixed;
+      top: max(16px, env(safe-area-inset-top) + 10px);
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255, 245, 220, 0.58);
+      font-size: clamp(11px, 2.8vw, 13px);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .note {
+      position: fixed;
+      bottom: max(22px, env(safe-area-inset-bottom) + 14px);
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(92vw, 640px);
+      color: rgba(255, 250, 236, 0.98);
+      font-size: clamp(18px, 4.4vw, 29px);
+      font-weight: 400;
+      letter-spacing: 0.06em;
+      text-align: center;
+      pointer-events: none;
+      text-shadow: 0 0 26px rgba(255, 215, 95, 0.55), 0 0 48px rgba(255, 130, 175, 0.25), 0 2px 12px rgba(0, 0, 0, 0.85);
+      padding: 0 12px;
+      line-height: 1.3;
+      opacity: 0;
+      animation: fadeNote 1.8s ease-out 0.6s forwards;
+    }
+    @keyframes fadeNote {
+      from {
+        opacity: 0;
+        transform: translate(-50%, 8px);
+      }
+      to {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div class="hint">Drag to rotate</div>
+  <div class="note">For you my bandar</div>
+
+  <script>
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d", { alpha: false });
+
+    const bgCanvas = document.createElement("canvas");
+    const bgCtx = bgCanvas.getContext("2d", { alpha: false });
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+
+    function buildBackdropCache() {
+      bgCanvas.width = Math.max(1, Math.floor(width));
+      bgCanvas.height = Math.max(1, Math.floor(height));
+
+      bgCtx.fillStyle = "#07050c";
+      bgCtx.fillRect(0, 0, width, height);
+
+      const cx = width * 0.5;
+      const cy = height * 0.48;
+      const maxR = Math.max(width, height) * 0.68;
+
+      const warmGlow = bgCtx.createRadialGradient(cx, cy, 10, cx, cy, maxR);
+      warmGlow.addColorStop(0, "rgba(255, 198, 64, 0.24)");
+      warmGlow.addColorStop(0.35, "rgba(255, 110, 165, 0.12)");
+      warmGlow.addColorStop(0.68, "rgba(95, 130, 255, 0.08)");
+      warmGlow.addColorStop(1, "rgba(7, 5, 12, 0)");
+      bgCtx.fillStyle = warmGlow;
+      bgCtx.fillRect(0, 0, width, height);
+
+      const leftOrb = bgCtx.createRadialGradient(
+        width * 0.25,
+        height * 0.35,
+        5,
+        width * 0.25,
+        height * 0.35,
+        Math.max(width, height) * 0.42
+      );
+      leftOrb.addColorStop(0, "rgba(255, 215, 80, 0.12)");
+      leftOrb.addColorStop(1, "rgba(7, 5, 12, 0)");
+      bgCtx.fillStyle = leftOrb;
+      bgCtx.fillRect(0, 0, width, height);
+
+      const rightOrb = bgCtx.createRadialGradient(
+        width * 0.75,
+        height * 0.42,
+        5,
+        width * 0.75,
+        height * 0.42,
+        Math.max(width, height) * 0.42
+      );
+      rightOrb.addColorStop(0, "rgba(110, 165, 255, 0.12)");
+      rightOrb.addColorStop(1, "rgba(7, 5, 12, 0)");
+      bgCtx.fillStyle = rightOrb;
+      bgCtx.fillRect(0, 0, width, height);
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      buildBackdropCache();
+    }
+
+    window.addEventListener("resize", resize);
+    resize();
+
+    let userYaw = 0;
+    let userPitch = 0.06;
+    let velYaw = 0;
+    let velPitch = 0;
+    let isDragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    function beginDrag(x, y) {
+      isDragging = true;
+      lastX = x;
+      lastY = y;
+      velYaw = 0;
+      velPitch = 0;
+    }
+
+    function moveDrag(x, y) {
+      if (!isDragging) return;
+      const dx = x - lastX;
+      const dy = y - lastY;
+      lastX = x;
+      lastY = y;
+
+      const sensitivity = 0.0085;
+      const dYaw = dx * sensitivity;
+      const dPitch = dy * sensitivity * 0.65;
+
+      userYaw += dYaw;
+      userPitch = Math.max(-0.55, Math.min(0.65, userPitch + dPitch));
+      velYaw = dYaw;
+      velPitch = dPitch;
+    }
+
+    function endDrag() {
+      isDragging = false;
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      beginDrag(e.clientX, e.clientY);
+    });
+    canvas.addEventListener("pointermove", (e) => moveDrag(e.clientX, e.clientY));
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+
+    function rand(min, max) {
+      return min + Math.random() * (max - min);
+    }
+
+    function rotX(p, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c];
+    }
+    function rotY(p, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
+    }
+    function rotZ(p, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
+    }
+    function transformPoint(p, pos, rot, scale) {
+      let v = [p[0] * scale, p[1] * scale, p[2] * scale];
+      v = rotX(v, rot[0]);
+      v = rotY(v, rot[1]);
+      v = rotZ(v, rot[2]);
+      return [v[0] + pos[0], v[1] + pos[1], v[2] + pos[2]];
+    }
+
+    const colorList = [];
+    const colorMap = new Map();
+    function getColorId(hex) {
+      let id = colorMap.get(hex);
+      if (id === undefined) {
+        id = colorList.length;
+        colorList.push(hex);
+        colorMap.set(hex, id);
+      }
+      return id;
+    }
+
+    const segAx = [], segAy = [], segAz = [];
+    const segBx = [], segBy = [], segBz = [];
+    const segColorId = [];
+
+    function addLine3D(a, b, color) {
+      segAx.push(a[0]); segAy.push(a[1]); segAz.push(a[2]);
+      segBx.push(b[0]); segBy.push(b[1]); segBz.push(b[2]);
+      segColorId.push(getColorId(color));
+    }
+
+    function classicTulipPetal(u, v, petalW, petalH, cupDepth, tipFlare) {
+      const belly = Math.pow(Math.sin(Math.pow(u, 0.62) * Math.PI), 0.78);
+      const tipPoint = 1 - 0.34 * Math.pow(u, 3) * (v * v);
+      const x = v * petalW * (0.28 + 0.88 * belly) * tipPoint;
+      const y = u * petalH + (1 - Math.abs(v)) * 4.5 * Math.pow(u, 2.2) - Math.abs(v) * 3.5 * Math.sin(u * Math.PI);
+      const bowl = Math.sin(u * Math.PI * 0.85) * cupDepth * (1 - 0.25 * v * v);
+      const flare = Math.pow(Math.max(0, u - 0.45) / 0.55, 1.5) * tipFlare * (0.35 + 0.65 * v * v);
+      return [x, y, bowl + flare];
+    }
+
+    function addTulipBloom(pos, rot, scale, palette, openness = 1.0) {
+      const tiers = [
+        { count: 3, baseYaw: 0.15, tilt: 0.24 * openness, w: 33, h: 62, d: 18, flare: 8 * openness, uSteps: 11, vSteps: 7 },
+        { count: 3, baseYaw: 1.20, tilt: 0.10 * openness, w: 29, h: 66, d: 12, flare: 3 * openness, uSteps: 9, vSteps: 6 }
+      ];
+
+      tiers.forEach((tier, tIdx) => {
+        for (let i = 0; i < tier.count; i++) {
+          const yaw = tier.baseYaw + (i / tier.count) * Math.PI * 2;
+
+          for (let iu = 0; iu < tier.uSteps; iu++) {
+            const u0 = iu / tier.uSteps;
+            const u1 = (iu + 1) / tier.uSteps;
+
+            for (let iv = 0; iv < tier.vSteps; iv++) {
+              const v0 = (iv / tier.vSteps) * 2 - 1;
+              const v1 = ((iv + 1) / tier.vSteps) * 2 - 1;
+
+              const raw00 = classicTulipPetal(u0, v0, tier.w, tier.h, tier.d, tier.flare);
+              const raw10 = classicTulipPetal(u1, v0, tier.w, tier.h, tier.d, tier.flare);
+              const raw01 = classicTulipPetal(u0, v1, tier.w, tier.h, tier.d, tier.flare);
+
+              const p00 = rotY(rotX(raw00, tier.tilt), yaw);
+              const p10 = rotY(rotX(raw10, tier.tilt), yaw);
+              const p01 = rotY(rotX(raw01, tier.tilt), yaw);
+
+              const w00 = transformPoint(p00, pos, rot, scale);
+              const w10 = transformPoint(p10, pos, rot, scale);
+              const w01 = transformPoint(p01, pos, rot, scale);
+
+              const shadeFactor = u0 * 0.72 + Math.abs(v0) * 0.28;
+              let strokeCol = palette.base;
+              if (shadeFactor > 0.68) strokeCol = palette.tip;
+              else if (shadeFactor > 0.36) strokeCol = tIdx === 0 ? palette.inner : palette.tip;
+              else strokeCol = palette.vein;
+
+              if (Math.random() < 0.88) {
+                addLine3D(w00, w10, strokeCol);
+              }
+              if (Math.random() < 0.62) {
+                addLine3D(w00, w01, tIdx === 0 ? palette.inner : palette.base);
+              }
+            }
+          }
+
+          for (let k = 0; k < 7; k++) {
+            const uEdge = rand(0.22, 0.98);
+            const side = Math.random() < 0.5 ? -1 : 1;
+            const eRaw = classicTulipPetal(uEdge, side, tier.w, tier.h, tier.d, tier.flare);
+            const hRaw = [
+              eRaw[0] + side * rand(1.4, 4.8),
+              eRaw[1] + rand(-1.2, 3.6),
+              eRaw[2] + rand(-2, 3.6)
+            ];
+            const wEdge = transformPoint(rotY(rotX(eRaw, tier.tilt), yaw), pos, rot, scale);
+            const wHair = transformPoint(rotY(rotX(hRaw, tier.tilt), yaw), pos, rot, scale);
+            addLine3D(wEdge, wHair, palette.highlight);
+          }
+        }
+      });
+
+      for (let s = 0; s < 5; s++) {
+        const ang = (s / 5) * Math.PI * 2;
+        const r = s === 0 ? 0 : 5;
+        const pBase = [Math.cos(ang) * r, 3, Math.sin(ang) * r];
+        const pTop = [Math.cos(ang) * (r * 1.15), 32, Math.sin(ang) * (r * 1.15)];
+        addLine3D(
+          transformPoint(pBase, pos, rot, scale),
+          transformPoint(pTop, pos, rot, scale),
+          palette.stamen
+        );
+      }
+    }
+
+    function addStem(startPos, endPos, curveOffset) {
+      const steps = 20;
+      let prev = startPos;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const inv = 1 - t;
+        const mid = [
+          (startPos[0] + endPos[0]) * 0.5 + curveOffset[0],
+          (startPos[1] + endPos[1]) * 0.5 + curveOffset[1],
+          (startPos[2] + endPos[2]) * 0.5 + curveOffset[2]
+        ];
+        const curr = [
+          inv * inv * startPos[0] + 2 * inv * t * mid[0] + t * t * endPos[0],
+          inv * inv * startPos[1] + 2 * inv * t * mid[1] + t * t * endPos[1],
+          inv * inv * startPos[2] + 2 * inv * t * mid[2] + t * t * endPos[2]
+        ];
+        addLine3D(prev, curr, t > 0.65 ? "#72c45c" : "#4e9944");
+        addLine3D(
+          [prev[0] + 2.0, prev[1], prev[2] - 1.2],
+          [curr[0] + 2.0, curr[1], curr[2] - 1.2],
+          "#8ce075"
+        );
+        prev = curr;
+      }
+    }
+
+    function addLeaf(basePos, yaw, pitch, length, maxWidth) {
+      const uSteps = 18;
+      const vSteps = 6;
+
+      for (let iu = 0; iu < uSteps; iu++) {
+        const u0 = iu / uSteps;
+        const u1 = (iu + 1) / uSteps;
+
+        const w0 = Math.pow(Math.sin(Math.pow(u0, 0.55) * Math.PI), 0.72) * maxWidth;
+        const w1 = Math.pow(Math.sin(Math.pow(u1, 0.55) * Math.PI), 0.72) * maxWidth;
+
+        const droop0 = Math.pow(u0, 1.85) * (length * 0.34);
+        const droop1 = Math.pow(u1, 1.85) * (length * 0.34);
+        const out0 = Math.pow(u0, 1.45) * (length * 0.24);
+        const out1 = Math.pow(u1, 1.45) * (length * 0.24);
+
+        for (let iv = 0; iv <= vSteps; iv++) {
+          const v = (iv / vSteps) * 2 - 1;
+          const cupZ0 = (1 - v * v) * 6 * Math.sin(u0 * Math.PI);
+          const cupZ1 = (1 - v * v) * 6 * Math.sin(u1 * Math.PI);
+
+          const raw0 = [v * w0, u0 * length - droop0, out0 + cupZ0];
+          const raw1 = [v * w1, u1 * length - droop1, out1 + cupZ1];
+
+          const rot0 = transformPoint(raw0, [0, 0, 0], [pitch, yaw, 0], 1);
+          const rot1 = transformPoint(raw1, [0, 0, 0], [pitch, yaw, 0], 1);
+
+          const p0 = [rot0[0] + basePos[0], rot0[1] + basePos[1], rot0[2] + basePos[2]];
+          const p1 = [rot1[0] + basePos[0], rot1[1] + basePos[1], rot1[2] + basePos[2]];
+
+          const isCenter = Math.abs(v) < 0.18;
+          const col = isCenter ? "#a6ed87" : (u0 > 0.65 ? "#72cc5e" : "#4e9643");
+
+          if (isCenter || Math.random() < 0.82) {
+            addLine3D(p0, p1, col);
+          }
+        }
+      }
+    }
+
+    function buildBouquet() {
+      segAx.length = segAy.length = segAz.length = 0;
+      segBx.length = segBy.length = segBz.length = 0;
+      segColorId.length = 0;
+
+      const palettes = {
+        yellowGold: {
+          base: "#f5b700",
+          inner: "#ffd624",
+          tip: "#fff285",
+          vein: "#c98900",
+          highlight: "#fffce6",
+          stamen: "#ff7b00"
+        },
+        yellowSunny: {
+          base: "#e8c600",
+          inner: "#ffe333",
+          tip: "#fff7a1",
+          vein: "#b89500",
+          highlight: "#fffff0",
+          stamen: "#ff9500"
+        },
+        yellowWarm: {
+          base: "#f7a20c",
+          inner: "#ffc72e",
+          tip: "#ffe98a",
+          vein: "#c26e00",
+          highlight: "#fff7d4",
+          stamen: "#dc2626"
+        },
+        bluePeriwinkle: {
+          base: "#5b8eff",
+          inner: "#87b3ff",
+          tip: "#c7dcff",
+          vein: "#3663cc",
+          highlight: "#f2f7ff",
+          stamen: "#ffd166"
+        },
+        blueCerulean: {
+          base: "#3ea0eb",
+          inner: "#74c5ff",
+          tip: "#c2e6ff",
+          vein: "#2174b8",
+          highlight: "#f0f9ff",
+          stamen: "#ffe066"
+        },
+        pink: {
+          base: "#ff578a",
+          inner: "#ff85aa",
+          tip: "#ffc9da",
+          vein: "#d42b62",
+          highlight: "#fff2f6",
+          stamen: "#ffd166"
+        },
+        red: {
+          base: "#eb283b",
+          inner: "#ff4f61",
+          tip: "#ffa1ab",
+          vein: "#a31220",
+          highlight: "#ffe8eb",
+          stamen: "#ffd166"
+        },
+        purple: {
+          base: "#9b56f0",
+          inner: "#ba80ff",
+          tip: "#e3cbff",
+          vein: "#6c2ec2",
+          highlight: "#f8f2ff",
+          stamen: "#ffd166"
+        },
+        orange: {
+          base: "#ff691c",
+          inner: "#ff934f",
+          tip: "#ffcca3",
+          vein: "#c94300",
+          highlight: "#fff4eb",
+          stamen: "#ffe66d"
+        },
+        whiteBlush: {
+          base: "#ebe7f5",
+          inner: "#f9f7ff",
+          tip: "#ffffff",
+          vein: "#c5bed6",
+          highlight: "#ffffff",
+          stamen: "#ffd166"
+        }
+      };
+
+      const stemBase = [0, -175, 0];
+
+      const flowers = [
+        { pos: [14, 24, 46],      rot: [0.22, -0.15, -0.05], scale: 1.04, pal: palettes.yellowGold,     curve: [8, -32, 24],     open: 1.05 },
+        { pos: [-74, 14, 40],     rot: [0.24, 0.55, 0.24],   scale: 0.95, pal: palettes.bluePeriwinkle, curve: [-38, -38, 20],   open: 1.00 },
+        { pos: [76, 16, 38],      rot: [0.24, -0.52, -0.24], scale: 0.95, pal: palettes.blueCerulean,   curve: [38, -36, 20],    open: 1.00 },
+        { pos: [-4, 54, 26],      rot: [0.16, 0.05, 0.0],    scale: 0.98, pal: palettes.purple,         curve: [-2, -16, 14],    open: 1.00 },
+        { pos: [-96, 56, 14],     rot: [0.18, 0.65, 0.28],   scale: 0.96, pal: palettes.pink,           curve: [-50, -14, 8],    open: 1.05 },
+        { pos: [94, 54, 16],      rot: [0.18, -0.65, -0.28], scale: 0.96, pal: palettes.orange,         curve: [48, -15, 8],     open: 1.05 },
+
+        { pos: [-12, 108, -14],   rot: [0.10, 0.18, -0.04],  scale: 1.06, pal: palettes.yellowGold,     curve: [-10, 8, -6],     open: 0.95 },
+        { pos: [46, 98, -10],     rot: [0.12, -0.35, -0.14], scale: 1.02, pal: palettes.yellowSunny,    curve: [24, 5, -5],      open: 1.00 },
+        { pos: [-56, 92, -6],     rot: [0.14, 0.42, 0.16],   scale: 1.00, pal: palettes.yellowWarm,     curve: [-28, 4, -3],     open: 1.00 },
+        { pos: [-124, 88, -18],   rot: [0.16, 0.82, 0.34],   scale: 0.92, pal: palettes.whiteBlush,     curve: [-62, -2, -8],    open: 0.95 },
+        { pos: [122, 86, -18],    rot: [0.16, -0.80, -0.34], scale: 0.92, pal: palettes.red,            curve: [60, -3, -8],     open: 0.95 },
+
+        { pos: [16, 96, -54],     rot: [-0.14, 3.0, 0.06],   scale: 1.04, pal: palettes.yellowGold,     curve: [10, 4, -28],     open: 1.00 },
+        { pos: [-54, 84, -48],    rot: [-0.16, 2.5, 0.18],   scale: 0.98, pal: palettes.yellowSunny,    curve: [-28, -2, -26],   open: 1.00 },
+        { pos: [66, 78, -46],     rot: [-0.16, -2.5, -0.18], scale: 0.98, pal: palettes.yellowWarm,     curve: [34, -4, -24],    open: 1.00 },
+        { pos: [-10, 32, -58],    rot: [-0.22, 3.1, 0.0],    scale: 0.96, pal: palettes.yellowGold,     curve: [-6, -28, -32],   open: 1.05 },
+        { pos: [68, 22, -44],     rot: [-0.24, -2.35, -0.22],scale: 0.94, pal: palettes.bluePeriwinkle, curve: [34, -34, -22],   open: 1.00 },
+        { pos: [-72, 26, -42],    rot: [-0.24, 2.35, 0.22],  scale: 0.94, pal: palettes.pink,           curve: [-36, -32, -22],  open: 1.00 },
+        { pos: [8, 66, -34],      rot: [-0.12, 2.9, -0.05],  scale: 0.94, pal: palettes.orange,         curve: [4, -10, -18],    open: 1.00 }
+      ];
+
+      for (let idx = 0; idx < flowers.length; idx++) {
+        const f = flowers[idx];
+        addStem(stemBase, f.pos, f.curve);
+        addTulipBloom(f.pos, f.rot, f.scale, f.pal, f.open);
+      }
+
+      addLeaf([-14, -142, 16], 0.45, 0.32, 185, 30);
+      addLeaf([14, -142, 18], -0.45, 0.32, 185, 30);
+      addLeaf([-26, -135, 8], 0.95, 0.42, 175, 28);
+      addLeaf([26, -135, 8], -0.95, 0.42, 175, 28);
+      addLeaf([-34, -128, -8], 1.42, 0.48, 155, 25);
+      addLeaf([34, -128, -8], -1.42, 0.48, 155, 25);
+      addLeaf([0, -148, 24], 0.05, 0.24, 160, 26);
+
+      addLeaf([-16, -140, -18], 2.65, 0.34, 180, 29);
+      addLeaf([16, -140, -18], -2.65, 0.34, 180, 29);
+      addLeaf([0, -145, -24], Math.PI, 0.28, 170, 28);
+      addLeaf([-28, -132, -14], 2.15, 0.44, 165, 26);
+      addLeaf([28, -132, -14], -2.15, 0.44, 165, 26);
+    }
+
+    buildBouquet();
+
+    const TOTAL_SEGS = segAx.length;
+    const projX1 = new Float32Array(TOTAL_SEGS);
+    const projY1 = new Float32Array(TOTAL_SEGS);
+    const projX2 = new Float32Array(TOTAL_SEGS);
+    const projY2 = new Float32Array(TOTAL_SEGS);
+
+    const NUM_BUCKETS = 16;
+    const NUM_COLORS = colorList.length;
+    const buckets = Array.from({ length: NUM_BUCKETS }, () =>
+      Array.from({ length: NUM_COLORS }, () => [])
+    );
+
+    const sparkles = Array.from({ length: 44 }, () => ({
+      x: rand(-210, 210),
+      y: rand(-175, 185),
+      z: rand(-120, 120),
+      r: rand(1.1, 2.2),
+      phase: rand(0, Math.PI * 2),
+      speed: rand(0.7, 1.8),
+      color: rand(0, 1) < 0.65
+        ? "rgba(255, 226, 110, 0.75)"
+        : (rand(0, 1) < 0.5 ? "rgba(175, 212, 255, 0.68)" : "rgba(255, 165, 205, 0.65)")
+    }));
+
+    const startTime = performance.now();
+
+    function render(now) {
+      const elapsed = (now - startTime) * 0.001;
+
+      if (!isDragging) {
+        userYaw += velYaw;
+        userPitch = Math.max(-0.55, Math.min(0.65, userPitch + velPitch));
+        velYaw *= 0.94;
+        velPitch *= 0.92;
+      }
+
+      const swayZ = Math.sin(elapsed * 1.25) * 0.025;
+
+      // Full-strength backdrop draw -> crisp rotation with zero muddy motion blur
+      ctx.globalAlpha = 1.0;
+      ctx.drawImage(bgCanvas, 0, 0, width, height);
+
+      const cy = Math.cos(userYaw), sy = Math.sin(userYaw);
+      const cp = Math.cos(userPitch), sp = Math.sin(userPitch);
+      const cz = Math.cos(swayZ), sz = Math.sin(swayZ);
+
+      const m00 = cz * cy - sz * sp * sy;
+      const m01 = -sz * cp;
+      const m02 = cz * sy + sz * sp * cy;
+
+      const m10 = sz * cy + cz * sp * sy;
+      const m11 = cz * cp;
+      const m12 = sz * sy - cz * sp * cy;
+
+      const m20 = -cp * sy;
+      const m21 = sp;
+      const m22 = cp * cy;
+
+      const isPortrait = height > width;
+      const baseScale = isPortrait
+        ? Math.min(width / 320, height / 680)
+        : Math.min(width / 740, height / 530);
+
+      const cx = width * 0.5;
+      const cyScreen = isPortrait ? height * 0.53 : height * 0.56;
+      const fovScale = 760 * baseScale;
+
+      for (let i = 0; i < sparkles.length; i++) {
+        const s = sparkles[i];
+        const syPos = s.y + Math.sin(elapsed * s.speed + s.phase) * 9;
+        const vx = m00 * s.x + m01 * syPos + m02 * s.z;
+        const vy = m10 * s.x + m11 * syPos + m12 * s.z;
+        const vz = m20 * s.x + m21 * syPos + m22 * s.z;
+        const invZ = fovScale / Math.max(140, 760 - vz);
+
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(cx + vx * invZ, cyScreen - vy * invZ, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (let b = 0; b < NUM_BUCKETS; b++) {
+        const row = buckets[b];
+        for (let c = 0; c < NUM_COLORS; c++) {
+          row[c].length = 0;
+        }
+      }
+
+      const growProgress = Math.min(1, elapsed / 1.8);
+      const easedGrow = 1 - Math.pow(1 - growProgress, 3);
+      const visibleCount = (TOTAL_SEGS * easedGrow) | 0;
+
+      for (let i = 0; i < visibleCount; i++) {
+        const ax = segAx[i], ay = segAy[i], az = segAz[i];
+        const bx = segBx[i], by = segBy[i], bz = segBz[i];
+
+        const vax = m00 * ax + m01 * ay + m02 * az;
+        const vay = m10 * ax + m11 * ay + m12 * az;
+        const vaz = m20 * ax + m21 * ay + m22 * az;
+
+        const vbx = m00 * bx + m01 * by + m02 * bz;
+        const vby = m10 * bx + m11 * by + m12 * bz;
+        const vbz = m20 * bx + m21 * by + m22 * bz;
+
+        const invZa = fovScale / Math.max(140, 760 - vaz);
+        const invZb = fovScale / Math.max(140, 760 - vbz);
+
+        projX1[i] = cx + vax * invZa;
+        projY1[i] = cyScreen - vay * invZa;
+        projX2[i] = cx + vbx * invZb;
+        projY2[i] = cyScreen - vby * invZb;
+
+        const avgZ = (vaz + vbz) * 0.5;
+        let bucket = ((avgZ + 220) * (NUM_BUCKETS / 440)) | 0;
+        if (bucket < 0) bucket = 0;
+        else if (bucket >= NUM_BUCKETS) bucket = NUM_BUCKETS - 1;
+
+        buckets[bucket][segColorId[i]].push(i);
+      }
+
+      ctx.lineWidth = 1.15;
+
+      for (let b = 0; b < NUM_BUCKETS; b++) {
+        const row = buckets[b];
+        for (let c = 0; c < NUM_COLORS; c++) {
+          const list = row[c];
+          const len = list.length;
+          if (len === 0) continue;
+
+          ctx.strokeStyle = colorList[c];
+          ctx.beginPath();
+          for (let j = 0; j < len; j++) {
+            const idx = list[j];
+            ctx.moveTo(projX1[idx], projY1[idx]);
+            ctx.lineTo(projX2[idx], projY2[idx]);
+          }
+          ctx.stroke();
+        }
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
